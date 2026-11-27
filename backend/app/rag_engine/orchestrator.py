@@ -1,92 +1,71 @@
-"""GenAI Orchestrator for generating grounded farmer advice."""
+"""
+Real RAG Orchestrator for AgroPulse.
+Retrieves agronomic context and uses Groq to generate safe, localized advice.
+"""
 
+import os
 import json
-from app.schemas import Diagnosis, ActionWindow, Advice, SafetyTier
-from app.rag_engine.llm_client import get_llm_client
-from app.rag_engine.knowledge_cards import hybrid_retrieve
+from pathlib import Path
+from dotenv import load_dotenv
+from groq import Groq
 
-def generate_farmer_advice(
-    diagnosis: Diagnosis, 
-    action_window: ActionWindow, 
-    farmer_language: str = "Urdu"
-) -> Advice:
+# Load the .env file from the root directory so Python can read the API key
+load_dotenv()
+
+# Load Knowledge Base
+KB_PATH = Path("knowledge_base.json")
+with open(KB_PATH, "r", encoding="utf-8") as f:
+    KNOWLEDGE_BASE = json.load(f)
+
+# Initialize Groq Client with the key explicitly passed from the .env file
+client = Groq(api_key=os.getenv("GROQ_API_KEY"))
+
+def generate_agronomic_advice(disease_id: str, humidity: float, temp: float) -> dict:
+    """Retrieves context and generates bilingual advice."""
+    
+    # 1. RETRIEVAL: Get exact agronomic facts
+    context = KNOWLEDGE_BASE.get(disease_id, KNOWLEDGE_BASE.get("Pepper__bell___healthy"))
+    
+    # 2. GENERATION: Prompt the LLM with strict guardrails
+    prompt = f"""
+    You are an expert agronomist helping a smallholder farmer in Pakistan.
+    
+    DIAGNOSIS: {context['disease_name_english']} ({context['disease_name_urdu']})
+    ENVIRONMENT: Humidity is {humidity}%, Temperature is {temp}°C.
+    FACTS: {context['cause']} | {context['organic_treatment']} | {context['chemical_treatment']}
+    
+    TASK:
+    1. Explain the diagnosis simply in Urdu.
+    2. Provide the treatment steps clearly in Urdu.
+    3. Add a specific warning if Humidity > 75% (as it worsens bacterial diseases).
+    4. Keep the tone empathetic and professional.
+    
+    OUTPUT FORMAT: Return ONLY the Urdu advice. Do not include English.
     """
-    Generates structured, grounded advice based on deterministic diagnosis and hydrology.
-    """
-    # 1. Retrieve grounded context
-    top_condition = diagnosis.prediction_set[0].condition_id if diagnosis.prediction_set else "unknown"
-    context_docs = hybrid_retrieve(top_condition, diagnosis.symptoms_seen, top_k=2)
-    context_text = "\n\n".join([doc["text"] for doc in context_docs])
-
-    # 2. Build the strict system prompt
-    system_prompt = f"""
-    You are AgroPulse Copilot, an expert agronomist AI. 
-    You MUST generate advice in {farmer_language}.
-    
-    STRICT SAFETY RULES (DO NOT OVERRIDE):
-    - Current Safety Tier: {diagnosis.tier.value}
-    - Safe to Spray Today: {action_window.can_spray_today}
-    - Wind Warning: {action_window.wind_warning}
-    
-    If the Safety Tier is RED, you MUST advise the farmer to contact a human expert immediately and DO NOT recommend any chemical treatments.
-    If Safe to Spray is False, you MUST advise the farmer to wait for better weather.
-    
-    Use ONLY this retrieved context for chemical recommendations:
-    {context_text}
-    
-    Output MUST be a valid JSON object matching this exact schema:
-    {{
-        "summary": "Short plain-language summary of the situation.",
-        "confidence_statement": "Explanation of confidence level based on tier.",
-        "do_today": [{{"text": "Action to take", "source_ids": ["card_001"]}}],
-        "monitor": [{{"text": "Symptom to watch", "source_ids": []}}],
-        "escalate_if": [{{"text": "Condition for human escalation", "source_ids": []}}],
-        "chemical_options": ["Propiconazole 0.1%"],
-        "action_window": {{
-            "can_spray_today": {action_window.can_spray_today},
-            "irrigation_due_hours": {action_window.irrigation_due_hours},
-            "wind_warning": {action_window.wind_warning}
-        }}
-    }}
-    """
-
-    user_prompt = f"Diagnosis: {top_condition}. Symptoms: {', '.join(diagnosis.symptoms_seen)}. Generate the JSON advice."
-
-    # 3. Call the LLM
-    client = get_llm_client(provider="groq")
     
     try:
-        response = client.chat.completions.create(
-            model="llama-3.1-8b-instant",
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt}
-            ],
-            temperature=0.2,
-            response_format={"type": "json_object"}
+        # Call Groq (Using Llama 3 for fast, high-quality Urdu generation)
+        completion = client.chat.completions.create(
+            model="qwen/qwen3.8-27b",
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.3, # Low temp for factual accuracy
+            max_tokens=500
         )
+        urdu_advice = completion.choices[0].message.content
         
-        raw_json = response.choices[0].message.content
-        parsed_data = json.loads(raw_json)
+        return {
+            "status": "success",
+            "disease": context['disease_name_english'],
+            "advice_urdu": urdu_advice,
+            "retrieved_facts": context
+        }
         
-        # 4. Pydantic strictly validates the LLM's output (including the chemical guardrail)
-        advice = Advice.model_validate(parsed_data)
-        
-        # 5. Hard override: Force the action window to match our deterministic calculation
-        advice.action_window = action_window
-        
-        return advice
-
     except Exception as e:
-        # Fallback for AMBER/RED tiers if LLM fails or is rate-limited
-        if diagnosis.tier == SafetyTier.RED or diagnosis.tier == SafetyTier.RETAKE:
-            return Advice(
-                summary="⚠️ High Risk or Unclear Image Detected.",
-                confidence_statement="Our system requires human verification for this condition.",
-                do_today=[],
-                monitor=[],
-                escalate_if=[{"text": "Please take a clear photo in daylight and contact your local agricultural extension officer immediately.", "source_ids": []}],
-                chemical_options=[],
-                action_window=action_window
-            )
-        raise RuntimeError(f"Failed to generate advice: {e}")
+        print(f"❌ GROQ RAG ERROR: {e}")# Failsafe if Groq API is down or key is invalid
+        return {
+            "status": "fallback",
+            "disease": context['disease_name_english'],
+            "advice_urdu": f"ماہر سے مشورہ کریں۔ (Consult an expert for {context['disease_name_english']})",
+            "retrieved_facts": context,
+            "error": str(e)
+        }

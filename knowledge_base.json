@@ -1,0 +1,18 @@
+{
+  "Pepper__bell___Bacterial_spot": {
+    "disease_name_english": "Bacterial Spot",
+    "disease_name_urdu": "بیکٹیریل سپاٹ",
+    "cause": "Caused by Xanthomonas bacteria. Thrives in high humidity (>75%) and warm temperatures.",
+    "organic_treatment": "Spray copper-based bactericides. Remove and destroy infected leaves immediately. Ensure proper spacing for airflow.",
+    "chemical_treatment": "Use Mancozeb or Copper Hydroxide. DO NOT exceed recommended dosage.",
+    "prevention": "Use disease-free seeds. Rotate crops every 2 years. Avoid overhead irrigation."
+  },
+  "Pepper__bell___healthy": {
+    "disease_name_english": "Healthy Plant",
+    "disease_name_urdu": "صحت مند پودا",
+    "cause": "No disease detected. The plant is in optimal condition.",
+    "organic_treatment": "Continue regular watering and balanced NPK fertilization.",
+    "chemical_treatment": "No chemicals required.",
+    "prevention": "Maintain current care routine. Monitor for early signs of aphids."
+  }
+}

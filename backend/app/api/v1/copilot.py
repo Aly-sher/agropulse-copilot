@@ -1,11 +1,12 @@
 """FastAPI endpoint for the end-to-end AI Copilot analysis."""
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, status, UploadFile, File, Form
 from app.schemas import TelemetryPayload, Diagnosis, ConditionProbability, SafetyTier, SeverityBand
 from app.services.mock_generator import generate_mock_weather_context
 from app.ml_engine.hydrology import calculate_et0_fao_56, evaluate_action_window
 from app.ml_engine.crop_rf_model import crop_engine
-from app.rag_engine.orchestrator import generate_farmer_advice
+from app.ml_engine.leaf_vision_pipeline import process_leaf_image
+from app.rag_engine.orchestrator import generate_agronomic_advice
 
 router = APIRouter(prefix="/copilot", tags=["AI Copilot Analysis"])
 
@@ -24,7 +25,7 @@ async def analyze_crop_health(payload: TelemetryPayload):
         # 2. Classical ML Crop Prediction & SHAP Explainability
         ml_prediction = crop_engine.predict_and_explain(payload.model_dump())
 
-        # 3. Mock Vision/Diagnosis Engine (Simulating a GREEN tier for this MVP test)
+        # 3. Mock Vision/Diagnosis Engine
         mock_diagnosis = Diagnosis(
             prediction_set=[
                 ConditionProbability(
@@ -40,12 +41,8 @@ async def analyze_crop_health(payload: TelemetryPayload):
             model_versions={"vision_classifier": "v1.2.0"},
         )
 
-        # 4. GenAI Orchestrator
-        advice = generate_farmer_advice(
-            diagnosis=mock_diagnosis,
-            action_window=action_window,
-            farmer_language="Urdu"
-        )
+        # 4. GenAI Orchestrator (Updated to match new simple signature)
+        advice = generate_agronomic_advice("wheat_yellow_rust", 50.0, 25.0)
 
         # 5. Return the complete, structured response
         return {
@@ -58,10 +55,37 @@ async def analyze_crop_health(payload: TelemetryPayload):
             },
             "ml_prediction": ml_prediction,
             "diagnosis": mock_diagnosis.model_dump(),
-            "advice": advice.model_dump(),
+            "advice": advice,
         }
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Copilot analysis failed: {str(e)}"
+        )
+
+@router.post("/vision/diagnose")
+async def diagnose_vision(
+    file: UploadFile = File(...),
+    humidity: float = Form(50.0),
+    temp: float = Form(25.0)
+):
+    """Real Vision Pipeline + Real RAG Engine for uploaded images."""
+    try:
+        # 1. Run Vision Pipeline
+        image_bytes = await file.read()
+        diagnosis = process_leaf_image(image_bytes, humidity, temp)
+        
+        # 2. Run REAL RAG Engine based on the top prediction
+        top_condition = diagnosis.prediction_set[0].condition_id if diagnosis.prediction_set else "Pepper__bell___healthy"
+        rag_result = generate_agronomic_advice(top_condition, humidity, temp)
+        
+        # 3. Return combined result
+        return {
+            "vision_diagnosis": diagnosis.model_dump(),
+            "rag_advice": rag_result
+        }
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Vision diagnosis failed: {str(e)}"
         )
