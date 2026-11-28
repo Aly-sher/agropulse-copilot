@@ -17,7 +17,6 @@
 AgroPulse Copilot is built on a clean, modular architecture that strictly separates deterministic physics/ML from probabilistic GenAI, ensuring grounded and safe outputs.
 
 ```mermaid
-```mermaid
 graph TD
     subgraph Inputs ["📥 Multi-Modal Inputs"]
         I1["📷 Farmer Crop Image<br/>(PyTorch ResNet18)"]
@@ -70,7 +69,7 @@ graph TD
     style Guardrails fill:#fce4ec,stroke:#c2185b,stroke-width:2px
     style Delivery fill:#f3e5f5,stroke:#7b1fa2,stroke-width:2px
 ```
-    
+
 ## ✨ Key Features
 
 ### 🛡️ Deterministic Safety Guardrails
