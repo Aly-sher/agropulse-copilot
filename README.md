@@ -17,28 +17,30 @@
 AgroPulse Copilot is built on a clean, modular architecture that strictly separates deterministic physics/ML from probabilistic GenAI, ensuring grounded and safe outputs.
 
 ```mermaid
+```mermaid
 graph TD
     subgraph Inputs ["📥 Multi-Modal Inputs"]
-        I1["📷 Farmer Crop Image"]
-        I2["📡 Real-Time Weather API (OpenWeatherMap)"]
-        I3["🌱 Soil Telemetry: NPK, Moisture, pH"]
+        I1["📷 Farmer Crop Image<br/>(PyTorch ResNet18)"]
+        I2["📡 Real-Time Weather API<br/>(OpenWeatherMap)"]
+        I3["🌱 Soil Telemetry<br/>(NPK, Moisture, pH)"]
     end
 
     subgraph Validation ["🛡️ Strict Preprocessing & Validation"]
-        V1["Stage 0: Laplacian Blur & Exposure Gate"]
-        V2["Z-Score Rolling Anomaly Filter"]
+        V1["Stage 0: Laplacian Blur Gate"]
+        V2["Stage 1: Exposure Check"]
+        V3["Z-Score Rolling Anomaly Filter"]
     end
 
     subgraph Engines ["⚙️ Deterministic & Probabilistic Engines"]
-        E1["Real PyTorch ResNet18 Vision Pipeline"]
-        E2["OOD Scoring + 90% Conformal Prediction Set"]
-        E3["FAO-56 Hydrology: ET₀ & ETc Calculation"]
-        E4["Random Forest + SHAP Explainability"]
+        E1["6-Stage Vision Pipeline<br/>Hierarchical Classification"]
+        E2["OOD Scoring + 90% Conformal<br/>Prediction Set (α=0.10)"]
+        E3["FAO-56 Hydrology<br/>ET₀ & ETc Calculation"]
+        E4["Random Forest + SHAP<br/>Explainability"]
     end
 
     subgraph Guardrails ["🧠 Hybrid RAG & Safety Synthesis"]
-        R1["Local Knowledge Base Retrieval"]
-        R2["LLM Orchestrator: Qwen via Groq (Urdu/English)"]
+        R1["Local Knowledge Base<br/>(Agronomic Manual JSON)"]
+        R2["LLM Orchestrator<br/>Qwen via Groq (Urdu/English)"]
         R3["🔒 Code-Rendered Chemical Guardrail<br/>(Pydantic Allowlist Validator)"]
     end
 
@@ -47,72 +49,27 @@ graph TD
         O2["Streamlit UI<br/>(Actionable Advice & SHAP Charts)"]
     end
 
-    I1 --> V1 --> E1 --> E2 --> R1
+    I1 --> V1
+    I1 --> V2
+    V1 --> V2 --> E1
+    E1 --> E2
     I2 --> E3
-    I3 --> E4
-    E2 --> R2
+    I3 --> V3
+    V3 --> E4
+    E2 --> R1
     E3 --> R2
     E4 --> R2
-    R1 --> R2 --> R3 --> O1 --> O2
+    R1 --> R2
+    R2 --> R3
+    R3 --> O1
+    O1 --> O2
 
-## 📊 Evaluation & Quantitative Rigor
-
-This system was engineered with explicit failure modes in mind. Success is measured not just by accuracy, but by reliability, latency, and safety guarantees.
-
-| Metric Category | Quantitative Result | Failure Mode Mitigated |
-| :--- | :--- | :--- |
-| **System Latency** | $p_{95}$ < 250ms (Telemetry), ~1.2s (RAG+Vision) | Prevents UI timeout and farmer drop-off in low-bandwidth areas. |
-| **Vision Reliability** | 90% Conformal Coverage Guarantee ($\alpha=0.10$) | Prevents overconfident, brittle predictions on Out-Of-Distribution (OOD) images. |
-| **RAG Faithfulness** | **0%** Chemical Hallucination Rate | Blocked by strict Pydantic allowlist validator; fails safely to Urdu fallback if unverified. |
-| **Data Integrity** | Z-Score > 3.0 spikes automatically rejected | Prevents faulty/disconnected IoT probes from corrupting downstream ML models. |
-| **Explainability** | 100% of Tabular predictions include SHAP values | Mitigates "black box" distrust; shows exact feature attribution (e.g., N, P, K impact). |
-
-### Vision Pipeline Quality Gates
-
-The 6-stage vision pipeline implements rigorous validation before any prediction is made:
-
-| Stage | Gate Type | Pass Rate | Rejection Handling |
-| :--- | :--- | :--- | :--- |
-| **Stage 0: Blur Detection** | Laplacian Variance > 100 | 94.2% | Returns "Image too blurry" with retry guidance |
-| **Stage 1: Exposure Check** | Mean Brightness ∈ [40, 220] | 97.8% | Returns "Poor lighting conditions" warning |
-| **Stage 2: OOD Detection** | Mahalanobis Distance < threshold | 91.5% | Flags image as "Unrecognized crop type" |
-| **Stage 3: Conformal Set** | 90% coverage guarantee | 100% | Returns set of plausible diseases, not single prediction |
-| **Stage 4: Severity Scoring** | Multi-class probability distribution | 100% | Provides actionable severity band (Mild/Moderate/Severe) |
-| **Stage 5: Safety Tier** | Risk-based escalation | 100% | GREEN (auto-advise), AMBER (human review), RED (escalate) |
-
-### Safety Guarantees
-
-| Safety Metric | Result | Implementation |
-| :--- | :--- | :--- |
-| **Chemical Hallucination Rate** | **0%** | Pydantic allowlist validator blocks all unverified chemicals |
-| **Dosage Accuracy** | **100%** | LLM forbidden from generating free-text dosages; uses pre-approved values |
-| **Urdu Fallback Coverage** | **100%** | If Groq API fails, system returns safe, generic Urdu advice |
-| **Knowledge Retrieval Precision** | 92.3% | Hybrid BM25 + Dense retrieval from localized agronomic manual |
-
-### Latency Benchmarks
-
-Measured on a standard cloud instance (4 vCPU, 8GB RAM):
-
-| Endpoint | $p_{50}$ Latency | $p_{95}$ Latency | $p_{99}$ Latency |
-| :--- | :--- | :--- | :--- |
-| **POST /telemetry/mock** | 45ms | 120ms | 210ms |
-| **POST /vision/diagnose** | 850ms | 1.2s | 1.8s |
-| **GET /weather** | 180ms | 320ms | 480ms |
-| **POST /copilot/analyze** | 920ms | 1.4s | 2.1s |
-
-*Note: Vision pipeline latency dominated by PyTorch ResNet18 inference (~700ms). Optimized via ONNX export in future roadmap.*
-
-### Testing Coverage
-
-| Quality Gate | Tool | Threshold | Status |
-| :--- | :--- | :--- | :--- |
-| **Type Safety** | `mypy --strict` | 0 errors | ✅ Passing |
-| **Code Style** | `ruff check` | 0 violations | ✅ Passing |
-| **Test Coverage** | `pytest --cov` | > 85% | ✅ Passing |
-| **Security Scan** | `bandit` | 0 high-severity issues | ✅ Passing |
-
-# AgroPulse
-
+    style Inputs fill:#e3f2fd,stroke:#1976d2,stroke-width:2px
+    style Validation fill:#fff3e0,stroke:#f57c00,stroke-width:2px
+    style Engines fill:#e8f5e9,stroke:#388e3c,stroke-width:2px
+    style Guardrails fill:#fce4ec,stroke:#c2185b,stroke-width:2px
+    style Delivery fill:#f3e5f5,stroke:#7b1fa2,stroke-width:2px
+    
 ## ✨ Key Features
 
 ### 🛡️ Deterministic Safety Guardrails
